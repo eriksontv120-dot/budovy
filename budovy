@@ -15,35 +15,28 @@
   }
 
   // Úroveň jednej budovy; null, ak ju nevieme určiť jednoznačne.
-  function readLevel(box, key) {
-    var found = [];
-    function add(node) {
-      var text = node.textContent.trim();
-      if (/^\d{1,2}$/.test(text) && +text <= MAX) found.push(+text);
-    }
-    box.querySelectorAll('.b_' + key).forEach(add);
-    if (!found.length) {
-      // Zobrazenie s obrázkami budov; obrázky v stavebnom poradí sa nepočítajú.
-      box.querySelectorAll('img[src*="/buildings/"]').forEach(function (img) {
-        var file = img.getAttribute('src').split('/').pop();
-        if (!new RegExp('^' + key + '\\d*(@2x)?\\.').test(file) || img.closest('.order_queue, .order')) return;
-        for (var n = img.parentElement; n && n !== box; n = n.parentElement) {
-          if (n.textContent.trim()) { add(n); break; }
-        }
-      });
-    }
-    return found.length && found.every(function (x) { return x === found[0]; }) ? found[0] : null;
+  // Mobil: <td class="building_storage village_ID building_level">, počítač: .b_storage v riadku dediny.
+  function readLevel(doc, label, key) {
+    var cells = doc.querySelectorAll('.building_level.building_' + key + '.village_' + label.dataset.id);
+    var row = label.closest('tr');
+    if (!cells.length && row) cells = row.querySelectorAll('.b_' + key);
+    if (cells.length !== 1) return null;
+    var m = cells[0].textContent.trim().match(/^(\d{1,2})(?!\d)/);
+    return m && +m[1] <= MAX ? +m[1] : null;
   }
 
   function parse(doc) {
     var list = [];
     doc.querySelectorAll('.quickedit-vn[data-id]').forEach(function (label) {
-      var box = label.closest('.overview-container-item') || label.closest('tr');
       var name = label.textContent.replace(/\s+/g, ' ').trim();
       var v = { id: label.dataset.id, name: name, levels: {}, missing: 0 };
       BUILDINGS.forEach(function (b) {
-        var level = box ? readLevel(box, b[0]) : null;
-        if (level === null) throw layoutError('Neviem prečítať budovu ' + b[1] + ' v dedine ' + name, box);
+        var level = readLevel(doc, label, b[0]);
+        if (level === null) {
+          var cell = doc.querySelector('.building_level.village_' + v.id);
+          throw layoutError('Neviem prečítať budovu ' + b[1] + ' v dedine ' + name,
+            (cell && cell.closest('table')) || label.closest('table'));
+        }
         v.levels[b[0]] = level;
         v.missing += MAX - level;
       });
@@ -111,6 +104,7 @@
       var area = el('textarea', undefined, box);
       area.style.cssText = 'width:95%;height:200px';
       area.value = e.html.slice(0, 15000)
-        .replace(/([?&;](h|csrf)=)[0-9a-z]+/gi, '$1X').replace(/(name="h" value=")[^"]*/gi, '$1X');
+        .replace(/([?&;](h|csrf)=)[0-9a-z]+/gi, '$1X').replace(/(name="h" value=")[^"]*/gi, '$1X')
+        .replace(/(csrf\w*\W{1,6})[0-9a-z]{6,}/gi, '$1X');
     });
 })();

@@ -1,0 +1,116 @@
+/*
+ * Nedostavané sklady a ťažba – Divoké kmene (Tribal Wars)
+ * Vypíše dediny, ktoré nemajú sklad, drevorubača, hlinenú baňu a železnú baňu na úrovni 30.
+ * Iba číta: 1 klik = načítanie 1 stránky. Nič nestavia ani neodosiela.
+ */
+(function () {
+  'use strict';
+  var MAX = 30;
+  var BUILDINGS = [['storage', 'Sklad'], ['wood', 'Drevo'], ['stone', 'Hlina'], ['iron', 'Železo']];
+
+  function layoutError(message, node) {
+    var e = new Error(message);
+    e.html = node ? node.outerHTML : '';
+    return e;
+  }
+
+  // Úroveň jednej budovy; null, ak ju nevieme určiť jednoznačne.
+  function readLevel(box, key) {
+    var found = [];
+    function add(node) {
+      var text = node.textContent.trim();
+      if (/^\d{1,2}$/.test(text) && +text <= MAX) found.push(+text);
+    }
+    box.querySelectorAll('.b_' + key).forEach(add);
+    if (!found.length) {
+      // Zobrazenie s obrázkami budov; obrázky v stavebnom poradí sa nepočítajú.
+      box.querySelectorAll('img[src*="/buildings/"]').forEach(function (img) {
+        var file = img.getAttribute('src').split('/').pop();
+        if (!new RegExp('^' + key + '\\d*(@2x)?\\.').test(file) || img.closest('.order_queue, .order')) return;
+        for (var n = img.parentElement; n && n !== box; n = n.parentElement) {
+          if (n.textContent.trim()) { add(n); break; }
+        }
+      });
+    }
+    return found.length && found.every(function (x) { return x === found[0]; }) ? found[0] : null;
+  }
+
+  function parse(doc) {
+    var list = [];
+    doc.querySelectorAll('.quickedit-vn[data-id]').forEach(function (label) {
+      var box = label.closest('.overview-container-item') || label.closest('tr');
+      var name = label.textContent.replace(/\s+/g, ' ').trim();
+      var v = { id: label.dataset.id, name: name, levels: {}, missing: 0 };
+      BUILDINGS.forEach(function (b) {
+        var level = box ? readLevel(box, b[0]) : null;
+        if (level === null) throw layoutError('Neviem prečítať budovu ' + b[1] + ' v dedine ' + name, box);
+        v.levels[b[0]] = level;
+        v.missing += MAX - level;
+      });
+      list.push(v);
+    });
+    if (!list.length) {
+      throw layoutError('V prehľade budov som nenašiel žiadne dediny.',
+        doc.querySelector('.overview-container') || doc.querySelector('#paged_view_content'));
+    }
+    return list;
+  }
+
+  if (typeof module !== 'undefined' && module.exports) { module.exports = { parse: parse }; return; }
+  if (typeof game_data === 'undefined') { alert('Spusti skript na stránke hry po prihlásení.'); return; }
+
+  function el(tag, text, parent) {
+    var e = document.createElement(tag);
+    if (text !== undefined) e.textContent = text;
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+
+  var old = document.getElementById('nb-panel');
+  if (old) old.remove();
+  var box = el('div');
+  box.id = 'nb-panel';
+  box.className = 'vis';
+  box.style.cssText = 'overflow-x:auto;margin:10px auto;padding:10px;max-width:950px;background:#f4e4bc;border:1px solid #7d510f';
+  var host = document.getElementById('contentContainer') || document.body;
+  host.insertBefore(box, host.firstChild);
+  el('h3', 'Nedostavané sklady a ťažba', box);
+  var status = el('p', 'Načítavam…', box);
+
+  fetch(game_data.link_base_pure + 'overview_villages&mode=buildings&group=0&page=-1', { credentials: 'same-origin' })
+    .then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.text();
+    }).then(function (h) {
+      var all = parse(new DOMParser().parseFromString(h, 'text/html'));
+      var todo = all.filter(function (v) { return v.missing > 0; })
+        .sort(function (a, b) { return b.missing - a.missing; });
+      status.textContent = 'Dediny: ' + all.length + ', nedostavané: ' + todo.length +
+        ', hotové: ' + (all.length - todo.length) + '.';
+      if (!todo.length) return;
+      var table = el('table', undefined, box);
+      table.className = 'vis';
+      table.style.width = '100%';
+      var head = el('tr', undefined, table);
+      ['Dedina'].concat(BUILDINGS.map(function (b) { return b[1]; }), ['Chýba úrovní'])
+        .forEach(function (t) { el('th', t, head); });
+      todo.forEach(function (v) {
+        var tr = el('tr', undefined, table);
+        var a = el('a', v.name, el('td', undefined, tr));
+        a.href = game_data.link_base_pure.replace(/village=\d+/, 'village=' + v.id) + 'main';
+        BUILDINGS.forEach(function (b) {
+          var td = el('td', v.levels[b[0]], tr);
+          if (v.levels[b[0]] < MAX) td.style.cssText = 'color:#b00000;font-weight:bold';
+        });
+        el('td', v.missing, tr);
+      });
+    }).catch(function (e) {
+      status.textContent = 'Chyba: ' + e.message;
+      if (!e.html) return;
+      el('p', 'Skopíruj hlášku aj tento text a pošli ich autorovi skriptu:', box);
+      var area = el('textarea', undefined, box);
+      area.style.cssText = 'width:95%;height:200px';
+      area.value = e.html.slice(0, 15000)
+        .replace(/([?&;](h|csrf)=)[0-9a-z]+/gi, '$1X').replace(/(name="h" value=")[^"]*/gi, '$1X');
+    });
+})();
